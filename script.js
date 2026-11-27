@@ -134,6 +134,40 @@ document.addEventListener('DOMContentLoaded', () => {
         return 9.87 * Math.sin(2 * B) - 7.53 * Math.cos(B) - 1.5 * Math.sin(B);
     }
 
+    // How far round each ring of the rotating dials is, in degrees, counting
+    // the milliseconds too so the rings turn smoothly rather than ticking.
+    function dialTurns(date) {
+        const seconds = date.getSeconds() + date.getMilliseconds() / 1000;
+        const minutes = date.getMinutes() + seconds / 60;
+        const hours = date.getHours() + minutes / 60;
+        return { hours: hours * 15, minutes: minutes * 6, seconds: seconds * 6 }; // 24-hour ring
+    }
+
+    // Sunrise and sunset as Dates, for one day counted in whole days since
+    // 1 January 1970 by the Sun's average time at this longitude (so each day
+    // holds exactly one noon). The Sun counts as up once its top edge clears
+    // the horizon, allowing for the air bending its light: 0.833° below.
+    // On days it never sets or never rises, rise and set are null and `up`
+    // says which. Good to a minute or two away from the polar circles.
+    function sunriseSunset(day, latitude, longitude) {
+        const rad = Math.PI / 180;
+        // Noon by the Sun's average pace, then corrected to the real Sun.
+        const meanNoon = new Date((day + 0.5 - longitude / 360) * 86400000);
+        const noon = meanNoon.getTime() - equationOfTime(meanNoon) * 60000;
+        // The Sun's declination: the latitude it's overhead at today.
+        const N = (meanNoon - Date.UTC(meanNoon.getUTCFullYear(), 0, 1)) / 86400000;
+        const dec = -Math.asin(0.39779 * Math.cos((0.98565 * (N + 10)
+            + 1.914 * Math.sin(0.98565 * (N - 2) * rad)) * rad));
+        const lat = latitude * rad;
+        const cosH = (Math.sin(-0.833 * rad) - Math.sin(lat) * Math.sin(dec))
+            / (Math.cos(lat) * Math.cos(dec));
+        if (cosH > 1) return { rise: null, set: null, up: false }; // polar night
+        if (cosH < -1) return { rise: null, set: null, up: true }; // midnight sun
+        // Half the time the Sun is up: 360° of turn is a whole day.
+        const half = (Math.acos(cosH) / (2 * Math.PI)) * 86400000;
+        return { rise: new Date(noon - half), set: new Date(noon + half) };
+    }
+
     // The day of the September equinox in Paris, as a Julian Day Number,
     // using Jean Meeus's method (Astronomical Algorithms, chapter 27):
     // a smooth formula for the year, then 24 wobble terms for the pull of the
@@ -161,6 +195,113 @@ document.addEventListener('DOMContentLoaded', () => {
         // A Julian Day starts at noon, so add half a day to count from midnight.
         return Math.floor(jde + 561 / 86400 + 0.5);
     }
+
+    // Where the eight planets are around the Sun, from NASA JPL's simplified
+    // orbits for 1800–2050 (E. M. Standish, "Approximate Positions of the
+    // Planets"). Each orbit is an ellipse that slowly turns: the first list
+    // is its size, shape and tilt in 2000, the second how much each changes
+    // per century. Good to a few arcminutes for Mercury to Mars and well under
+    // a degree for the rest; outside those years it slowly drifts.
+    // Returns x, y, z in AU from the Sun, on the plane of Earth's orbit, with
+    // x pointing towards the March equinox. "Earth" is really the Earth–Moon
+    // pair's centre, which is never more than 4,700 km from Earth's.
+    function planetPositions(date) {
+        //            a (AU)        e            I (°)         L (°)            perihelion (°)  node (°)
+        const planets = [
+            ['Mercury', [0.38709927, 0.20563593, 7.00497902, 252.25032350, 77.45779628, 48.33076593],
+                [0.00000037, 0.00001906, -0.00594749, 149472.67411175, 0.16047689, -0.12534081]],
+            ['Venus', [0.72333566, 0.00677672, 3.39467605, 181.97909950, 131.60246718, 76.67984255],
+                [0.00000390, -0.00004107, -0.00078890, 58517.81538729, 0.00268329, -0.27769418]],
+            ['Earth', [1.00000261, 0.01671123, -0.00001531, 100.46457166, 102.93768193, 0],
+                [0.00000562, -0.00004392, -0.01294668, 35999.37244981, 0.32327364, 0]],
+            ['Mars', [1.52371034, 0.09339410, 1.84969142, -4.55343205, -23.94362959, 49.55953891],
+                [0.00001847, 0.00007882, -0.00813131, 19140.30268499, 0.44441088, -0.29257343]],
+            ['Jupiter', [5.20288700, 0.04838624, 1.30439695, 34.39644051, 14.72847983, 100.47390909],
+                [-0.00011607, -0.00013253, -0.00183714, 3034.74612775, 0.21252668, 0.20469106]],
+            ['Saturn', [9.53667594, 0.05386179, 2.48599187, 49.95424423, 92.59887831, 113.66242448],
+                [-0.00125060, -0.00050991, 0.00193609, 1222.49362201, -0.41897216, -0.28867794]],
+            ['Uranus', [19.18916464, 0.04725744, 0.77263783, 313.23810451, 170.95427630, 74.01692503],
+                [-0.00196176, -0.00004397, -0.00242939, 428.48202785, 0.40805281, 0.04240589]],
+            ['Neptune', [30.06992276, 0.00859048, 1.77004347, -55.12002969, 44.96476227, 131.78422574],
+                [0.00026291, 0.00005105, 0.00035372, 218.45945325, -0.32241464, -0.00508664]]
+        ];
+        const rad = Math.PI / 180;
+        const T = (date.getTime() / 86400000 + 2440587.5 - 2451545) / 36525; // centuries since 2000
+        return planets.map(([name, start, perCentury]) => {
+            const [a, e, I, L, peri, node] = start.map((v, i) => v + perCentury[i] * T);
+            // Mean anomaly (how far round it would be on a circular orbit), between −180° and 180°.
+            const M = ((((L - peri) % 360) + 540) % 360 - 180) * rad;
+            // Kepler's equation, M = E − e sin E, solved for E by Newton's method.
+            let E = M + e * Math.sin(M);
+            for (let i = 0; i < 6; i++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+            // Position in the orbit's own plane, Sun at the origin...
+            const px = a * (Math.cos(E) - e);
+            const py = a * Math.sqrt(1 - e * e) * Math.sin(E);
+            // ...then turned to face the right way and tilted by the inclination.
+            const w = (peri - node) * rad, O = node * rad, inc = I * rad;
+            const cw = Math.cos(w), sw = Math.sin(w), cO = Math.cos(O), sO = Math.sin(O);
+            const cI = Math.cos(inc), sI = Math.sin(inc);
+            return {
+                name,
+                x: (cw * cO - sw * sO * cI) * px + (-sw * cO - cw * sO * cI) * py,
+                y: (cw * sO + sw * cO * cI) * px + (-sw * sO + cw * cO * cI) * py,
+                z: sw * sI * px + cw * sI * py
+            };
+        });
+    }
+
+    // The other seven planets as seen from Earth: how far away each is, and
+    // its elongation, the angle between it and the Sun in the sky. Positive
+    // elongation is east of the Sun (an evening sky planet), negative is
+    // west (morning sky). 180° is opposition: opposite the Sun, up all night.
+    function planetsFromEarth(date) {
+        const all = planetPositions(date);
+        const earth = all.find(p => p.name === 'Earth');
+        const deg = 180 / Math.PI;
+        const sunLon = Math.atan2(-earth.y, -earth.x) * deg;
+        const sunDist = Math.hypot(earth.x, earth.y, earth.z);
+        return all.filter(p => p !== earth).map(p => {
+            const dx = p.x - earth.x, dy = p.y - earth.y, dz = p.z - earth.z;
+            const distance = Math.hypot(dx, dy, dz);
+            // The angle between the two directions, from their dot product...
+            const cos = -(dx * earth.x + dy * earth.y + dz * earth.z) / (distance * sunDist);
+            const angle = Math.acos(Math.max(-1, Math.min(1, cos))) * deg;
+            // ...and which side of the Sun, from the difference in longitude.
+            const side = ((Math.atan2(dy, dx) * deg - sunLon + 540) % 360) - 180;
+            return { name: p.name, distance, elongation: side < 0 ? -angle : angle };
+        });
+    }
+
+    // How long light takes to cover a distance in AU (499 seconds per AU).
+    function lightTime(au) {
+        const s = Math.round(au * 499.004784);
+        const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+        return h ? `${h} h ${m} min` : `${m} min ${s % 60} s`;
+    }
+
+    // Where in the sky a planet at this elongation shows up.
+    function skyPlace(elongation) {
+        const deg = Math.abs(elongation);
+        return deg < 12 ? "lost in the Sun's glare"
+            : deg > 170 ? 'near opposition, up all night'
+            : elongation > 0 ? 'evening sky' : 'morning sky';
+    }
+
+    // Drawing helpers for the orrery and elongation pictures (200 × 200,
+    // centred on 100, 100). Rings are evenly spaced, from the middle out.
+    const ringRadius = (i, count) => 22 + (i * 72) / (count - 1);
+    const ring = r =>
+        `<circle class="orb-ring" cx="100" cy="100" r="${r.toFixed(1)}" vector-effect="non-scaling-stroke"/>`;
+    // Something you can hover over: a dot, plus a bigger invisible circle
+    // round it so it's easy to land on. The name and detail go in the tooltip.
+    const escapeAttr = t => String(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+    const body = (cls, x, y, r, name, detail) =>
+        `<g class="orb-body" data-name="${escapeAttr(name)}" data-detail="${escapeAttr(detail)}">`
+        + (cls === 'orb-sun'
+            // The Sun as astronomers write it: a circle with a dot in the middle.
+            ? `<circle class="orb-sun" cx="${x}" cy="${y}" r="${r}"/><circle class="orb-sun-dot" cx="${x}" cy="${y}" r="2"/>`
+            : `<circle class="${cls}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}"/>`)
+        + `<circle class="orb-hit" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r + 6}"/></g>`;
 
     const tiles = [
         {
@@ -279,38 +420,29 @@ document.addEventListener('DOMContentLoaded', () => {
         },
         {
             id: 'siderealTime',
-            name: 'Greenwich Sidereal Time',
-            info: 'The sidereal time at the Greenwich Meridian.',
+            // Named for where it's set: Greenwich until you share your location.
+            get name() { return place ? 'Local Sidereal Time' : 'Greenwich Sidereal Time'; },
+            // Worked out when the pop-up opens, so it names the place in use.
+            info: function () {
+                const where = place
+                    ? `your location (${formatPlace(place)})`
+                    : 'Greenwich, until you share your location';
+                return 'Time by the stars rather than the Sun. A sidereal day is one turn of Earth relative to the stars: 23 h 56 min 4 s, about 4 minutes shorter than a solar day, so sidereal time gains roughly 2 hours a month on the clock. It equals the right ascension crossing your meridian (due south, from the UK) right now, so an object is highest in the sky when the local sidereal time matches its right ascension. Set for '
+                    + where + '. Each degree east of Greenwich adds 4 minutes.';
+            },
             link: 'https://en.wikipedia.org/wiki/Sidereal_time',
             func: function () {
-                const JD = (function getJulianDate(date) {
-                    let year = date.getUTCFullYear();
-                    let month = date.getUTCMonth() + 1;
-                    const day = date.getUTCDate();
-                    if (month <= 2) {
-                        month += 12;
-                        year -= 1;
-                    }
-                    const A = Math.floor(year / 100);
-                    const B = 2 - A + Math.floor(A / 4);
-                    const jdAtMidnight =
-                        Math.floor(365.25 * (year + 4716)) +
-                        Math.floor(30.6001 * (month + 1)) +
-                        day +
-                        B -
-                        1524.5;
-                    const fractionOfDay =
-                        (date.getUTCHours() + date.getUTCMinutes() / 60 + date.getUTCSeconds() / 3600) / 24;
-                    return jdAtMidnight + fractionOfDay;
-                })(getNow());
-                const D = JD - 2451545.0;
-                let GMST = 280.46061837 + 360.98564736629 * D;
-                GMST = GMST % 360;
-                if (GMST < 0) GMST += 360;
-                const GMST_hours = GMST / 15;
-                const h = Math.floor(GMST_hours);
-                const m = Math.floor((GMST_hours - h) * 60);
-                const s = Math.floor(((GMST_hours - h) * 60 - m) * 60);
+                // Your longitude if you've shared your location, otherwise Greenwich.
+                const LONGITUDE = place ? place.longitude : 0; // degrees east of Greenwich
+                // Days since noon UTC on 1 January 2000 (Julian Date 2451545), from Unix time.
+                const D = getNow().getTime() / 86400000 + 2440587.5 - 2451545;
+                // Greenwich Mean Sidereal Time in degrees (IAU 1982 formula, linear part),
+                // then turned by your longitude to get local sidereal time.
+                const LST = (((280.46061837 + 360.98564736629 * D + LONGITUDE) % 360) + 360) % 360;
+                const hours = LST / 15;
+                const h = Math.floor(hours);
+                const m = Math.floor((hours - h) * 60);
+                const s = Math.floor(((hours - h) * 60 - m) * 60);
                 return `${h}h ${m}m ${s}s`;
             }
         },
@@ -440,7 +572,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 // the Moon) is 180° minus the elongation. That's (1 − cos elongation) ÷ 2.
                 const lit = (1 - Math.cos(elongation * rad)) / 2;
                 const phaseFraction = elongation / 360; // 0 = new, 0.5 = full
-                this.fraction = phaseFraction; // used to draw the little moon
+                this.drawWith = phaseFraction; // used to draw the little moon
 
                 let name;
                 if (phaseFraction < 0.03 || phaseFraction > 0.97) name = 'New Moon';
@@ -470,6 +602,87 @@ document.addEventListener('DOMContentLoaded', () => {
                         <path class="moon-lit" d="${lit}"/>
                         <circle class="moon-rim" cx="${cx}" cy="${cy}" r="${r}"/>
                         </g>`;
+            }
+        },
+        {
+            id: 'orrery',
+            name: 'Orrery',
+            // Worked out when the pop-up opens, so the light times are for the moment shown.
+            info: function () {
+                const light = planetsFromEarth(getNow())
+                    .map(p => `${p.name}: ${p.distance.toFixed(2)} AU away, light takes ${lightTime(p.distance)}`);
+                return 'The planets around the Sun at this moment, seen from above, with Earth in red. Hover over the Sun or a planet to see what it is and how far away (in full page you can tap them too). Each planet is in its real direction from the Sun (the March equinox is to the right, and they all go round anticlockwise), but the orbits are evenly spaced rather than to scale: Neptune is 77 times further out than Mercury. Positions come from NASA JPL\'s simplified orbits, good to a fraction of a degree between 1800 and 2050.\n\nHow long their light takes to reach you now:\n'
+                    + light.join('\n');
+            },
+            link: 'https://en.wikipedia.org/wiki/Orrery',
+            uses: [planetPositions, planetsFromEarth],
+            chart: true, // just the picture: the value below is for copying and screen readers
+            viewBox: '-8 -8 216 216',
+            func: function () {
+                const now = getNow();
+                const fromEarth = planetsFromEarth(now);
+                // Each planet's direction and distance from the Sun, and from Earth, for the picture.
+                this.drawWith = planetPositions(now).map(p => ({
+                    name: p.name,
+                    angle: Math.atan2(p.y, p.x),
+                    fromSun: Math.hypot(p.x, p.y, p.z),
+                    fromEarth: fromEarth.find(q => q.name === p.name)?.distance
+                }));
+                return fromEarth.map(p => `${p.name} ${p.distance.toFixed(2)} AU`).join(', ');
+            },
+            illustrate: function (planets) {
+                // Anticlockwise from the right, as seen from above Earth's north pole.
+                // SVG's y axis points down, hence the minus sign.
+                return planets.map((p, i) => ring(ringRadius(i, planets.length))).join('')
+                    + body('orb-sun', 100, 100, 7, 'The Sun', 'Middle of the solar system')
+                    + planets.map((p, i) => {
+                        const r = ringRadius(i, planets.length);
+                        const detail = p.name === 'Earth'
+                            ? `${p.fromSun.toFixed(3)} AU from the Sun. You are here.`
+                            : `${p.fromSun.toFixed(2)} AU from the Sun\n${p.fromEarth.toFixed(2)} AU from Earth, light takes ${lightTime(p.fromEarth)}`;
+                        return body(p.name === 'Earth' ? 'orb-earth' : 'orb-planet',
+                            100 + r * Math.cos(p.angle), 100 - r * Math.sin(p.angle), 4, p.name, detail);
+                    }).join('');
+            }
+        },
+        {
+            id: 'elongation',
+            name: 'Elongation From The Sun',
+            info: function () {
+                const lines = planetsFromEarth(getNow()).map(p =>
+                    `${p.name}: ${Math.round(Math.abs(p.elongation))}° ${p.elongation > 0 ? 'east' : 'west'}, ${skyPlace(p.elongation)}`);
+                return 'How far each planet looks from the Sun in the sky, as seen from Earth. Mercury and Venus orbit inside us, so they never stray far: about 28° and 47° at most, as a morning star west of the Sun or an evening star east of it. The outer planets go all the way round; at 180° one is at opposition, opposite the Sun and up all night. The picture puts you in the middle and the Sun at the top, with each planet on its own ring; hover over one to see which it is (in full page you can tap them too). East is on the left, as you see it facing south from the northern hemisphere (share your location from south of the equator and it swaps). The shaded wedge is roughly where the Sun\'s glare hides things.\n\nRight now:\n'
+                    + lines.join('\n');
+            },
+            link: 'https://en.wikipedia.org/wiki/Elongation_(astronomy)',
+            uses: [planetPositions, planetsFromEarth],
+            chart: true,
+            viewBox: '-8 -14 216 222',
+            func: function () {
+                const planets = planetsFromEarth(getNow());
+                this.drawWith = planets;
+                return planets
+                    .map(p => `${p.name} ${Math.round(Math.abs(p.elongation))}° ${p.elongation > 0 ? 'E' : 'W'}`)
+                    .join(', ');
+            },
+            illustrate: function (planets) {
+                // East on the left in the north (facing south), on the right in the south.
+                const east = place && place.latitude < 0 ? 1 : -1;
+                const rad = Math.PI / 180;
+                const glare = 12 * rad, edge = 96;
+                return `<path class="orb-glare" d="M 100 100 L ${100 - edge * Math.sin(glare)} ${100 - edge * Math.cos(glare)} A ${edge} ${edge} 0 0 1 ${100 + edge * Math.sin(glare)} ${100 - edge * Math.cos(glare)} Z"/>`
+                    + '<line class="orb-axis" x1="100" y1="100" x2="100" y2="4" vector-effect="non-scaling-stroke"/>'
+                    + planets.map((p, i) => ring(ringRadius(i, planets.length))).join('')
+                    + body('orb-sun', 100, -4, 7, 'The Sun', 'Every angle is measured from here')
+                    + `<text class="orb-label orb-compass" x="${east < 0 ? -6 : 206}" y="103" text-anchor="${east < 0 ? 'start' : 'end'}">E</text>`
+                    + `<text class="orb-label orb-compass" x="${east < 0 ? 206 : -6}" y="103" text-anchor="${east < 0 ? 'end' : 'start'}">W</text>`
+                    + body('orb-earth', 100, 100, 4, 'Earth', 'You are here, looking out')
+                    + planets.map((p, i) => {
+                        const r = ringRadius(i, planets.length);
+                        const a = p.elongation * rad;
+                        const detail = `${Math.round(Math.abs(p.elongation))}° ${p.elongation > 0 ? 'east' : 'west'} of the Sun, ${skyPlace(p.elongation)}\n${p.distance.toFixed(2)} AU away`;
+                        return body('orb-planet', 100 + east * r * Math.sin(a), 100 - r * Math.cos(a), 4, p.name, detail);
+                    }).join('');
             }
         },
         {
@@ -516,6 +729,116 @@ document.addEventListener('DOMContentLoaded', () => {
                 return [now.getHours(), now.getMinutes(), now.getSeconds()]
                     .map(n => n.toString(2).padStart(6, '0'))
                     .join('\n');
+            }
+        },
+        {
+            id: 'mengenlehreuhr',
+            name: 'Mengenlehreuhr',
+            info: "Berlin's set theory clock, put up on the Kurfürstendamm in 1975 and now outside the Europa-Center. Read it top to bottom and add up the lit lamps. The round lamp at the top blinks, lit on odd seconds, just to show it's running. The two red rows are hours: 5 each on the top row, 1 each below. The two lower rows are minutes: 5 each on the row of 11 (the red ones mark the quarter hours) and 1 each on the bottom row.",
+            link: 'https://en.wikipedia.org/wiki/Mengenlehreuhr',
+            chart: true, // just the picture: the value below is for copying and screen readers
+            viewBox: '0 0 212 196',
+            func: function () {
+                const now = getNow();
+                const h = now.getHours(), m = now.getMinutes();
+                const lamps = {
+                    second: now.getSeconds() % 2 === 1,
+                    fiveHours: Math.floor(h / 5), hours: h % 5,
+                    fiveMinutes: Math.floor(m / 5), minutes: m % 5
+                };
+                this.drawWith = lamps;
+                const p = n => String(n).padStart(2, '0');
+                return `${p(h)}:${p(m)} = ${lamps.fiveHours} × 5 + ${lamps.hours} h, ${lamps.fiveMinutes} × 5 + ${lamps.minutes} min`;
+            },
+            illustrate: function (lamps) {
+                // A row of lamps across the 200-wide face, the first `lit` of them on.
+                const row = (count, lit, y, colour) => {
+                    const gap = count > 4 ? 4 : 6;
+                    const w = (200 - gap * (count - 1)) / count;
+                    return Array.from({ length: count }, (_, i) =>
+                        `<rect class="lamp ${i < lit ? 'lamp-' + colour(i) : 'lamp-off'}" x="${(6 + i * (w + gap)).toFixed(2)}" y="${y}" width="${w.toFixed(2)}" height="30" rx="4" vector-effect="non-scaling-stroke"/>`
+                    ).join('');
+                };
+                const red = () => 'red', yellow = () => 'yellow';
+                const quarters = i => (i % 3 === 2 ? 'red' : 'yellow'); // 15, 30 and 45 minutes
+                return `<circle class="lamp ${lamps.second ? 'lamp-yellow' : 'lamp-off'}" cx="106" cy="20" r="16" vector-effect="non-scaling-stroke"/>`
+                    + row(4, lamps.fiveHours, 44, red)
+                    + row(4, lamps.hours, 82, red)
+                    + row(11, lamps.fiveMinutes, 120, quarters)
+                    + row(4, lamps.minutes, 158, yellow);
+            }
+        },
+        {
+            id: 'hexColour',
+            name: 'Hex Colour Time',
+            info: "The time as a web colour: hours, minutes and seconds written straight in as the red, green and blue of a colour code (#HHMMSS), and the tile painted that colour. Colour codes are hexadecimal, so 17:12:41 is really red 23, green 18 and blue 65 out of 255. As the digits never go above 23, 59 and 59, the brightest it can get is #235959, a dark teal just before midnight.",
+            link: 'https://en.wikipedia.org/wiki/Web_colors#Hex_triplet',
+            swatch: true, // the tile is painted with this.paint
+            func: function () {
+                const now = getNow();
+                const p = n => String(n).padStart(2, '0');
+                this.paint = `#${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`;
+                return this.paint;
+            }
+        },
+        {
+            id: 'rgbColour',
+            name: 'RGB Colour Time',
+            info: "The same idea in rgb(): hours, minutes and seconds as the red, green and blue out of 255, and the tile painted that colour. Here the numbers are read as ordinary decimals, so it's a different colour from the hex tile with the same digits. At most rgb(23, 59, 59), it never gets past a very dark teal, and just after midnight it's black.",
+            link: 'https://en.wikipedia.org/wiki/RGB_color_model',
+            swatch: true,
+            func: function () {
+                const now = getNow();
+                this.paint = `rgb(${now.getHours()}, ${now.getMinutes()}, ${now.getSeconds()})`;
+                return this.paint;
+            }
+        },
+        {
+            id: 'rotatingDials',
+            name: 'Rotating Dials',
+            info: 'A clock turned inside out. The red pointer stays still, pointing straight up, and three rings turn smoothly underneath it: hours (0 to 23, with a tick every quarter of an hour) round the outside, minutes in the middle and seconds on the inside. Read whatever is under the pointer. Every hour, minute and second is numbered, and ▼ marks zero on the minute and second rings.',
+            link: 'https://en.wikipedia.org/wiki/Clock_face',
+            uses: [dialTurns],
+            chart: true, // just the picture: the value below is for copying and screen readers
+            viewBox: '-2 -2 204 204',
+            func: function () {
+                const now = getNow();
+                this.drawWith = dialTurns(now);
+                return now.toLocaleTimeString('en-GB');
+            },
+            // The rings are drawn the right way up (0 at the top) and each is
+            // turned back by its --turn angle, which turnDials() keeps updating
+            // between redraws so they glide. The numbers turn forward by the same
+            // angle, so they stay upright.
+            illustrate: function (turns) {
+                // `count` numbers round the ring and `ticks` tick marks (one per
+                // number unless there are more), every `major`th one full length.
+                const ring = ({ unit, radius, tick, textAt, count, ticks = count, size, label, major = 1 }) => {
+                    let out = `<g class="rd-ring" data-unit="${unit}" style="--turn: ${turns[unit].toFixed(3)}deg">`;
+                    const at = (a, r) => [(100 + r * Math.sin(a)).toFixed(2), (100 - r * Math.cos(a)).toFixed(2)];
+                    for (let i = 0; i < ticks; i++) {
+                        const a = (i / ticks) * 2 * Math.PI;
+                        const [x1, y1] = at(a, radius), [x2, y2] = at(a, radius + (i % major ? tick * 0.55 : tick));
+                        out += `<line class="rd-tick rd-${unit}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+                    }
+                    for (let i = 0; i < count; i++) {
+                        const a = (i / count) * 2 * Math.PI;
+                        const [tx, ty] = at(a, textAt);
+                        const text = label(i);
+                        // ▼ turns with its ring, so it always points at the middle.
+                        const zero = text === '▼';
+                        out += `<text class="rd-num rd-${unit}${zero ? ' rd-zero' : ''}" x="${tx}" y="${ty}" font-size="${size}"`
+                            + ` text-anchor="middle" dominant-baseline="central"${zero ? ` transform="rotate(${(i / count) * 360} ${tx} ${ty})"` : ''}>${text}</text>`;
+                    }
+                    return out + '</g>';
+                };
+                const zero = i => (i === 0 ? '▼' : String(i));
+                // The hours sit on a band, like the turning bezel of a diver's watch.
+                return '<circle class="rd-band" cx="100" cy="100" r="91.5" stroke-width="17"/>'
+                    + ring({ unit: 'hours', radius: 83, tick: 4, textAt: 93.5, count: 24, ticks: 96, major: 4, size: 7.5, label: String })
+                    + ring({ unit: 'minutes', radius: 66.7, tick: 3.75, textAt: 77.5, count: 60, major: 5, size: 5.2, label: zero })
+                    + ring({ unit: 'seconds', radius: 57.1, tick: 2.5, textAt: 63.9, count: 60, major: 5, size: 3.8, label: zero })
+                    + '<path class="rd-pointer" d="M -2.5 0 L 0 2.5 L 2.5 0 L 0 -56 Z" transform="translate(100 100)"/>';
             }
         },
 
@@ -647,7 +970,7 @@ document.addEventListener('DOMContentLoaded', () => {
         },
         {
             id: 'sundialTime',
-            name: 'Sundial Time',
+            get name() { return place ? 'Local Sundial Time' : 'Greenwich Sundial Time'; },
             // Worked out when the pop-up opens, so the figure is for today.
             info: function () {
                 const eot = equationOfTime(getNow());
@@ -681,6 +1004,125 @@ document.addEventListener('DOMContentLoaded', () => {
                 const shifted = (now.getHours() + 1) % 24;
                 const ke = Math.floor(((shifted % 2) * 60 + now.getMinutes()) / 15) + 1;
                 return `${names[Math.floor(shifted / 2)]}, ke ${ke} of 8`;
+            }
+        },
+        {
+            id: 'wadokei',
+            name: 'Wadokei',
+            // Worked out when the pop-up opens, so it gives today's hour lengths.
+            info: function () {
+                const { latitude, longitude } = place || { latitude: 51.4769, longitude: 0 };
+                const now = getNow();
+                const today = Math.floor(now.getTime() / 86400000 + longitude / 360);
+                const sun = sunriseSunset(today, latitude, longitude);
+                const length = ms => {
+                    const mins = Math.round(ms / 60000);
+                    return `${Math.floor(mins / 60)} h ${mins % 60} min`;
+                };
+                const where = place ? `your location (${formatPlace(place)})` : 'Greenwich, until you share your location';
+                const lengths = sun.rise
+                    ? `Today a daytime hour lasts ${length((sun.set - sun.rise) / 6)} and a night hour ${length((86400000 - (sun.set - sun.rise)) / 6)}.`
+                    : `Today the Sun ${sun.up ? "doesn't set" : "doesn't rise"}, so the hours can't be counted.`;
+                return "Japanese clocks of the Edo period (1603–1868) split daylight, from sunrise to sunset, into six equal hours, and the night into six more. So the hours stretch and shrink with the seasons: long days in summer, long nights in winter. Each hour is named after an animal of the zodiac and numbered by the strokes of the temple bell, counting down 9, 8, 7, 6, 5, 4 from midnight and again from noon (1 to 3 strokes were kept for Buddhist calls to prayer). Sunrise is always 6, the Rabbit, and noon is always 9, the Horse.\n\nThe picture is drawn like a wadokei's dial. The outer ring is the ordinary 24-hour clock, with midnight at the bottom and noon at the top. The inner ring is the twelve Japanese hours, gold by day and blue by night, stretched to fit today's sunrise and sunset, and the red hand points to now. Hover over an hour to see when it starts and ends (in full page you can tap them too).\n\nSet for "
+                    + where + '. ' + lengths;
+            },
+            link: 'https://en.wikipedia.org/wiki/Japanese_clock',
+            uses: [sunriseSunset, equationOfTime],
+            dial: true, // a big picture with the value underneath
+            viewBox: '-8 -8 216 216',
+            func: function () {
+                // [Japanese name, animal, number of the hour (strokes of the bell), animal in kanji]
+                const day = [['U', 'Rabbit', 'Mutsu', 6, '卯'], ['Tatsu', 'Dragon', 'Itsutsu', 5, '辰'], ['Mi', 'Snake', 'Yotsu', 4, '巳'],
+                    ['Uma', 'Horse', 'Kokonotsu', 9, '午'], ['Hitsuji', 'Goat', 'Yatsu', 8, '未'], ['Saru', 'Monkey', 'Nanatsu', 7, '申']];
+                const night = [['Tori', 'Rooster', 'Mutsu', 6, '酉'], ['Inu', 'Dog', 'Itsutsu', 5, '戌'], ['I', 'Boar', 'Yotsu', 4, '亥'],
+                    ['Ne', 'Rat', 'Kokonotsu', 9, '子'], ['Ushi', 'Ox', 'Yatsu', 8, '丑'], ['Tora', 'Tiger', 'Nanatsu', 7, '寅']];
+
+                // Your location if you've shared it, otherwise Greenwich.
+                const { latitude, longitude } = place || { latitude: 51.4769, longitude: 0 };
+                const now = getNow();
+                const today = Math.floor(now.getTime() / 86400000 + longitude / 360);
+
+                // Every sunrise and sunset from yesterday to tomorrow, in order,
+                // then the one just gone and the one coming next.
+                const edges = [];
+                for (let d = today - 1; d <= today + 1; d++) {
+                    const sun = sunriseSunset(d, latitude, longitude);
+                    if (sun.rise) edges.push({ at: sun.rise, isDay: true }, { at: sun.set, isDay: false });
+                }
+                const i = edges.findLastIndex(e => e.at <= now);
+                if (i < 0 || i === edges.length - 1) {
+                    const up = sunriseSunset(today, latitude, longitude).up;
+                    this.drawWith = { segments: null, up, now };
+                    return up ? 'Midnight sun: no night hours today' : 'Polar night: no daylight hours today';
+                }
+
+                // The six hours of a day or night, from one edge to the next.
+                const hoursBetween = (from, to) => (from.isDay ? day : night).map(([jp, animal, count, strokes, kanji], n) => ({
+                    jp, animal, count, strokes, kanji, isDay: from.isDay,
+                    start: new Date(from.at.getTime() + ((to.at - from.at) * n) / 6),
+                    end: new Date(from.at.getTime() + ((to.at - from.at) * (n + 1)) / 6)
+                }));
+                const current = hoursBetween(edges[i], edges[i + 1]);
+                // For the picture, the rest of the 24 hours: the next day or night
+                // if it's in the list, otherwise the one before.
+                const other = i + 2 < edges.length
+                    ? hoursBetween(edges[i + 1], edges[i + 2])
+                    : hoursBetween(edges[i - 1], edges[i]);
+                const hour = current.find(h => now < h.end) || current[5];
+                hour.isNow = true;
+                this.drawWith = { segments: [...other, ...current], now };
+                return `${hour.jp} (${hour.animal}), ${hour.count} (${hour.strokes})`;
+            },
+            // A wadokei-style dial: the 24-hour clock round the outside (midnight at
+            // the bottom, noon at the top, clockwise), the twelve Japanese hours
+            // inside it sized to today's sunrise and sunset, and a hand for now.
+            illustrate: function ({ segments, up, now }) {
+                const clock = d => d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
+                // A point at clock hour h, r from the middle.
+                const pt = (h, r) => {
+                    const a = (h / 24) * 2 * Math.PI;
+                    return `${(100 - r * Math.sin(a)).toFixed(2)} ${(100 + r * Math.cos(a)).toFixed(2)}`;
+                };
+                const xy = (h, r) => pt(h, r).split(' ');
+                const time = d => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+                const length = ms => { const m = Math.round(ms / 60000); return `${Math.floor(m / 60)} h ${m % 60} min`; };
+                const inner = 34, outer = 82;
+
+                let out = '<circle class="wado-face" cx="100" cy="100" r="90" vector-effect="non-scaling-stroke"/>';
+                for (let h = 0; h < 24; h++) {
+                    const [x1, y1] = xy(h, 85), [x2, y2] = xy(h, 90), [tx, ty] = xy(h, 97.5);
+                    out += `<line class="wado-tick" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" vector-effect="non-scaling-stroke"/>`
+                        + `<text class="orb-label wado-hour" x="${tx}" y="${ty}" text-anchor="middle" dominant-baseline="central">${h}</text>`;
+                }
+
+                if (!segments) {
+                    // The Sun never rises or never sets: one ring, all day or all night.
+                    out += `<circle class="wado-ring ${up ? 'wado-day' : 'wado-night'}" cx="100" cy="100" r="${(inner + outer) / 2}" stroke-width="${outer - inner}"/>`;
+                } else {
+                    // The current hour last, so its outline sits on top.
+                    const ordered = [...segments.filter(s => !s.isNow), ...segments.filter(s => s.isNow)];
+                    out += ordered.map(s => {
+                        const h1 = clock(s.start);
+                        const span = (((clock(s.end) - h1) % 24) + 24) % 24;
+                        const h2 = h1 + span, mid = h1 + span / 2, large = span > 12 ? 1 : 0;
+                        const d = `M ${pt(h1, outer)} A ${outer} ${outer} 0 ${large} 1 ${pt(h2, outer)} `
+                            + `L ${pt(h2, inner)} A ${inner} ${inner} 0 ${large} 0 ${pt(h1, inner)} Z`;
+                        const [nx, ny] = xy(mid, 71), [kx, ky] = xy(mid, 52);
+                        const side = s.isDay ? 'day' : 'night';
+                        return `<g class="orb-body" data-name="${escapeAttr(`${s.jp} (${s.animal}), ${s.count} (${s.strokes})`)}" `
+                            + `data-detail="${escapeAttr(`${time(s.start)} to ${time(s.end)}, ${length(s.end - s.start)}`)}">`
+                            + `<path class="wado-seg wado-${side}${s.isNow ? ' is-now' : ''}" d="${d}"/>`
+                            + `<text class="orb-label wado-num wado-on-${side}" x="${nx}" y="${ny}" text-anchor="middle" dominant-baseline="central">${s.strokes}</text>`
+                            + `<text class="orb-label wado-kanji wado-on-${side}" x="${kx}" y="${ky}" text-anchor="middle" dominant-baseline="central" lang="ja">${s.kanji}</text>`
+                            + '</g>';
+                    }).join('');
+                }
+
+                const [hx, hy] = xy(clock(now), 88);
+                return out
+                    + '<circle class="wado-hub" cx="100" cy="100" r="34" vector-effect="non-scaling-stroke"/>'
+                    + `<line class="wado-hand" x1="100" y1="100" x2="${hx}" y2="${hy}"/>`
+                    + '<circle class="wado-pin" cx="100" cy="100" r="4"/>';
             }
         },
         {
@@ -817,22 +1259,32 @@ document.addEventListener('DOMContentLoaded', () => {
         const nameEl = document.createElement('span');
         nameEl.className = 'tile-name';
         nameEl.textContent = tile.name;
+        tile.nameEl = nameEl;
 
         const valueEl = document.createElement('span');
         valueEl.className = tile.mono ? 'tile-value is-mono' : 'tile-value';
+        // Chart tiles show just the picture; the value stays for copying and screen readers.
+        if (tile.chart) valueEl.classList.add('visually-hidden');
         valueEl.textContent = '…';
 
         tileButton.append(nameEl, valueEl);
+        // Colour tiles are painted with their own colour (--swatch, set in renderTiles).
+        if (tile.swatch) tileButton.classList.add('is-swatch');
         tile.el = tileButton;
         tile.valueEl = valueEl;
 
-        // Tiles with an illustrate() method get a small picture in the corner.
+        // Tiles with an illustrate() method get a small picture in the corner,
+        // or a bigger one filling the tile for charts (the orrery) and dials
+        // (the wadokei). A dial keeps its value, underneath the picture.
         if (tile.illustrate) {
+            const big = tile.chart || tile.dial;
             tile.iconEl = document.createElementNS(SVG_NS, 'svg');
-            tile.iconEl.setAttribute('class', 'tile-icon');
-            tile.iconEl.setAttribute('viewBox', '0 0 32 32');
+            tile.iconEl.setAttribute('class', big ? 'tile-icon is-chart' : 'tile-icon');
+            tile.iconEl.setAttribute('viewBox', tile.viewBox || '0 0 32 32');
+            if (big) tileButton.classList.add('has-chart');
             tile.iconEl.setAttribute('aria-hidden', 'true');
-            tileButton.append(tile.iconEl);
+            if (tile.dial) tileButton.insertBefore(tile.iconEl, valueEl);
+            else tileButton.append(tile.iconEl);
         }
 
         tileButton.addEventListener('click', () => {
@@ -872,10 +1324,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const result = tile.func instanceof Function ? await tile.func() : tile.func;
             if (timeOverride !== startedWith) return; // time changed while waiting; drop stale result
             tile.valueEl.textContent = result;
-            if (tile.iconEl && tile.fraction !== undefined) {
-                tile.iconEl.innerHTML = tile.illustrate(tile.fraction);
+            if (tile.swatch) tile.el.style.setProperty('--swatch', tile.paint);
+            if (tile.iconEl && tile.drawWith !== undefined) {
+                tile.iconEl.innerHTML = tile.illustrate(tile.drawWith);
             }
             if (panes.some(p => p.tile === tile)) updateFocus();
+            if (tile.chart || tile.dial) refreshBodyTip(); // the picture was redrawn under the tooltip
         });
     }
 
@@ -943,7 +1397,11 @@ document.addEventListener('DOMContentLoaded', () => {
         pane.el.setAttribute('aria-label', tile.name);
         // SVG elements don't have a .hidden property, so set the attribute itself.
         pane.iconEl.toggleAttribute('hidden', !tile.illustrate);
+        pane.iconEl.setAttribute('viewBox', tile.viewBox || '0 0 32 32');
         pane.el.classList.toggle('is-mono', Boolean(tile.mono));
+        pane.el.classList.toggle('is-chart', Boolean(tile.chart)); // just the picture
+        pane.el.classList.toggle('is-dial', Boolean(tile.dial)); // big picture, value underneath
+        pane.el.classList.toggle('is-swatch', Boolean(tile.swatch)); // painted its own colour
     }
 
     function setActivePane(i) {
@@ -972,9 +1430,14 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!panes.length) return;
         focusReadout.textContent = timeOverride ? `Frozen at ${readout.textContent}` : readout.textContent;
         let refit = force;
+        // A colour tile on its own paints the whole page; side by side, just its pane.
+        const solo = panes.length === 1 && panes[0].tile.swatch;
+        focusView.classList.toggle('is-swatch', solo);
+        if (solo) focusView.style.setProperty('--swatch', panes[0].tile.paint);
         for (const pane of panes) {
             const text = pane.tile.valueEl.textContent;
             pane.valueEl.textContent = text;
+            if (pane.tile.swatch) pane.el.style.setProperty('--swatch', pane.tile.paint);
             if (pane.tile.iconEl) pane.iconEl.innerHTML = pane.tile.iconEl.innerHTML;
             // Refit only when the shape of some text changes (digits are
             // fixed-width), so the sizes don't wobble every second.
@@ -1081,7 +1544,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const tile = panes[activePane]?.tile;
         clearTimeout(idleTimer);
         stopShuffle();
-        focusView.classList.remove('is-idle', 'is-multi', 'is-shuffling');
+        focusView.classList.remove('is-idle', 'is-multi', 'is-shuffling', 'is-swatch');
         panes = [];
         focusStage.replaceChildren();
         updateAddress();
@@ -1137,6 +1600,22 @@ document.addEventListener('DOMContentLoaded', () => {
         focusStage.classList.remove('is-fading');
     }
 
+    // ---- Rotating dials ------------------------------------------------------
+    // The tiles are redrawn once a second; in between, keep turning the
+    // rotating dials' rings so they glide. Skipped while the clock is frozen,
+    // and for anyone who's asked their device for less motion.
+    function turnDials() {
+        if (!timeOverride && !reduceMotion.matches) {
+            const rings = document.querySelectorAll('.rd-ring');
+            if (rings.length) {
+                const turns = dialTurns(getNow());
+                rings.forEach(r => r.style.setProperty('--turn', `${turns[r.dataset.unit].toFixed(3)}deg`));
+            }
+        }
+        requestAnimationFrame(turnDials);
+    }
+    requestAnimationFrame(turnDials);
+
     document.getElementById('shuffleButton').addEventListener('click', () => {
         if (picking) setPicking(false);
         startShuffle();
@@ -1186,6 +1665,15 @@ document.addEventListener('DOMContentLoaded', () => {
         button.tipTimer = setTimeout(() => button.classList.remove('show-tip'), 3000);
     }
 
+    // A few tiles are named for the place they're set for, so put the
+    // current names back everywhere a name is shown.
+    function refreshNames() {
+        tiles.forEach(tile => { tile.nameEl.textContent = tile.name; });
+        panes.forEach(pane => pane.el.setAttribute('aria-label', pane.tile.name));
+        if (panes.length) updateFocusName();
+        if (modal.open && currentTile) modalTitle.textContent = currentTile.name;
+    }
+
     const formatPlace = ({ latitude, longitude }) =>
         `${Math.abs(latitude).toFixed(1)}° ${latitude >= 0 ? 'N' : 'S'}, ` +
         `${Math.abs(longitude).toFixed(1)}° ${longitude >= 0 ? 'E' : 'W'}`;
@@ -1198,15 +1686,16 @@ document.addEventListener('DOMContentLoaded', () => {
         navigator.geolocation.getCurrentPosition(
             ({ coords }) => {
                 place = { latitude: coords.latitude, longitude: coords.longitude };
-                setTip(locationButton, `Sundial and moon set for ${formatPlace(place)}`);
+                refreshNames(); // "Greenwich Sundial Time" becomes "Local Sundial Time", and so on
+                setTip(locationButton, `Sundial, sidereal time, wadokei and moon set for ${formatPlace(place)}`);
                 locationButton.classList.add('is-set');
                 done(quiet);
                 renderTiles();
             },
             (err) => {
                 setTip(locationButton, (err.code === err.PERMISSION_DENIED
-                    ? 'Location is blocked. Sundial set for Greenwich.'
-                    : "Couldn't find your location. Sundial set for Greenwich.") + ' Try again');
+                    ? 'Location is blocked. Sundial, sidereal time and wadokei set for Greenwich.'
+                    : "Couldn't find your location. Sundial, sidereal time and wadokei set for Greenwich.") + ' Try again');
                 done(false);
             },
             { maximumAge: 60 * 60 * 1000, timeout: 15000 }
@@ -1225,7 +1714,7 @@ document.addEventListener('DOMContentLoaded', () => {
             .catch(() => { });
     } else {
         locationButton.disabled = true;
-        setTip(locationButton, "This browser can't share a location. Sundial set for Greenwich.");
+        setTip(locationButton, "This browser can't share a location. Sundial, sidereal time and wadokei set for Greenwich.");
     }
 
     // Tell the CSS how many rows of tiles there are, so it can cap their
@@ -1235,6 +1724,57 @@ document.addEventListener('DOMContentLoaded', () => {
         gridContainer.style.setProperty('--rows', Math.ceil(tiles.length / columnCount()));
     };
     new ResizeObserver(countRows).observe(gridContainer);
+
+    // ---- Planet tooltips ----------------------------------------------------
+    // Hover over the Sun or a planet in the orrery pictures (or tap it in full
+    // page) to see what it is. One tooltip, moved to wherever it's needed: it
+    // has to live inside the full page view while that's open, or it would sit
+    // underneath it. The pictures are redrawn every second, so after each
+    // redraw it looks again at whatever is under the last pointer position.
+    const bodyTip = document.createElement('div');
+    bodyTip.className = 'body-tip';
+    bodyTip.hidden = true;
+    bodyTip.setAttribute('role', 'status');
+    let tipAt = null; // { x, y } of the pointer while a tooltip is showing
+
+    function showBodyTip(x, y) {
+        const target = document.elementFromPoint(x, y)?.closest('.orb-body');
+        if (!target) return hideBodyTip();
+        tipAt = { x, y };
+        const host = target.closest('dialog') || document.body;
+        if (bodyTip.parentElement !== host) host.append(bodyTip);
+        bodyTip.replaceChildren();
+        const name = document.createElement('strong');
+        name.textContent = target.dataset.name;
+        bodyTip.append(name, target.dataset.detail);
+        bodyTip.hidden = false;
+        // Below and to the right of the pointer, kept on screen.
+        const { width, height } = bodyTip.getBoundingClientRect();
+        bodyTip.style.left = `${Math.min(x + 14, innerWidth - width - 8)}px`;
+        bodyTip.style.top = `${y + 18 + height > innerHeight ? y - height - 12 : y + 18}px`;
+    }
+    function hideBodyTip() {
+        bodyTip.hidden = true;
+        tipAt = null;
+    }
+    function refreshBodyTip() {
+        if (tipAt) showBodyTip(tipAt.x, tipAt.y);
+    }
+
+    document.addEventListener('pointermove', (event) => {
+        if (event.pointerType === 'touch') return; // touch uses taps instead
+        if (event.target.closest?.('.orb-body')) showBodyTip(event.clientX, event.clientY);
+        else if (tipAt) hideBodyTip();
+    });
+    // Touch: in full page, tap a planet to see it, tap anywhere else to hide it.
+    // (On the grid a tap opens the tile, as usual.)
+    document.addEventListener('pointerdown', (event) => {
+        if (event.pointerType !== 'touch') return;
+        if (event.target.closest?.('.focus-icon .orb-body')) showBodyTip(event.clientX, event.clientY);
+        else hideBodyTip();
+    });
+    document.addEventListener('pointerleave', hideBodyTip);
+    [modal, focusView].forEach(d => d.addEventListener('close', hideBodyTip));
 
     // ---- Pop-up ----------------------------------------------------------
     // <dialog> handles Escape, focus and the backdrop for us.
