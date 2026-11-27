@@ -1431,7 +1431,8 @@ document.addEventListener('DOMContentLoaded', () => {
         focusReadout.textContent = timeOverride ? `Frozen at ${readout.textContent}` : readout.textContent;
         let refit = force;
         // A colour tile on its own paints the whole page; side by side, just its pane.
-        const solo = panes.length === 1 && panes[0].tile.swatch;
+        // Boolean() matters: toggle(name, undefined) flips the class rather than removing it.
+        const solo = Boolean(panes.length === 1 && panes[0].tile.swatch);
         focusView.classList.toggle('is-swatch', solo);
         if (solo) focusView.style.setProperty('--swatch', panes[0].tile.paint);
         for (const pane of panes) {
