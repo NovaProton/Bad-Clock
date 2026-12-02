@@ -39,6 +39,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // closed). Each is { tile, el, iconEl, valueEl, ... }.
     let panes = [];
     const MAX_PANES = 4;
+    const DOUBLE_CLICK_WAIT = 250; // ms a tile click waits to see if it's a double click
     let shuffling = false; // full page view is cycling through the tiles
 
     // Keep the frozen moment (?t=2012-12-21T11:11:00) and the full-page tiles
@@ -63,14 +64,16 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    const TILE_HINT = 'Click a tile to see how it works, double-click to see it full page.';
+
     function setFrozen(date) {
         timeOverride = date;
         updateAddress();
         document.body.classList.toggle('is-frozen', Boolean(date));
         timeNowButton.disabled = !date;
         timeStatus.textContent = date
-            ? `Frozen at ${date.toLocaleString('en-GB')}. Click a tile to copy its value, double-click to see it full page.`
-            : 'Showing the live time. Click a tile to see how it works.';
+            ? `Frozen at ${date.toLocaleString('en-GB')}. ${TILE_HINT}`
+            : `Showing the live time. ${TILE_HINT}`;
         renderTiles();
     }
 
@@ -1287,30 +1290,20 @@ document.addEventListener('DOMContentLoaded', () => {
             else tileButton.append(tile.iconEl);
         }
 
-        tileButton.addEventListener('click', () => {
+        // One rule, live or frozen: click to see how it works, double-click
+        // to see it full page. A mouse click waits a moment in case a second
+        // one follows; Enter or Space (detail 0) opens the pop-up straight away.
+        let clickTimer;
+        tileButton.addEventListener('click', (event) => {
             // Picking tiles to show side by side: tick or untick this one.
             if (picking) {
                 togglePick(tile);
                 return;
             }
-            // Frozen mode: copy "Name: value" instead of opening the pop-up.
-            if (timeOverride) {
-                if (tileButton.dataset.flash) return;
-                navigator.clipboard.writeText(`${tile.name}: ${valueEl.textContent}`)
-                    .then(() => flashTile(tileButton, 'Copied'))
-                    .catch(err => {
-                        console.error('Failed to copy tile: ', err);
-                        flashTile(tileButton, 'Copy failed');
-                    });
-                return;
-            }
-            openModal(tile);
-        });
-
-        // Frozen mode: a single click copies, so a double click opens the
-        // tile full page (live, a click opens the pop-up, which has a button for it).
-        tileButton.addEventListener('dblclick', () => {
-            if (timeOverride && !picking) openFocus([tile]);
+            clearTimeout(clickTimer);
+            if (event.detail === 2) openFocus([tile]);
+            else if (event.detail === 1) clickTimer = setTimeout(() => openModal(tile), DOUBLE_CLICK_WAIT);
+            else if (event.detail === 0) openModal(tile);
         });
 
         gridContainer.appendChild(tileButton);
@@ -1950,8 +1943,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     copyWithFeedback(copyCodeButton, 'Copy code', () => codeSnippet.textContent);
-    // Copies "Name: value" as it is at the moment of the click (live or frozen),
-    // the same format as clicking a tile while the clock is frozen.
+    // Copies "Name: value" as it is at the moment of the click (live or frozen).
     copyWithFeedback(copyTimeButton, 'Copy time',
         () => currentTile ? `${currentTile.name}: ${currentTile.valueEl.textContent}` : '');
 });

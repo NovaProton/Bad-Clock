@@ -470,7 +470,7 @@ main {
 /* ---- Frozen state ------------------------------------------------------ */
 .is-frozen .time-status { color: var(--signal); font-weight: 600; }
 .is-frozen .dial-face { stroke: var(--signal); }
-.is-frozen .tile { border-style: dashed; border-color: var(--ink-soft); cursor: copy; }
+.is-frozen .tile { border-style: dashed; border-color: var(--ink-soft); }
 .is-frozen .tile:hover { border-style: solid; border-color: var(--ink); }
 
 /* ---- Picking tiles to show side by side --------------------------------- */
