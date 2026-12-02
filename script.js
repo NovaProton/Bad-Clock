@@ -69,7 +69,7 @@ document.addEventListener('DOMContentLoaded', () => {
         document.body.classList.toggle('is-frozen', Boolean(date));
         timeNowButton.disabled = !date;
         timeStatus.textContent = date
-            ? `Frozen at ${date.toLocaleString('en-GB')}. Click a tile to copy its value.`
+            ? `Frozen at ${date.toLocaleString('en-GB')}. Click a tile to copy its value, double-click to see it full page.`
             : 'Showing the live time. Click a tile to see how it works.';
         renderTiles();
     }
@@ -1305,6 +1305,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
             openModal(tile);
+        });
+
+        // Frozen mode: a single click copies, so a double click opens the
+        // tile full page (live, a click opens the pop-up, which has a button for it).
+        tileButton.addEventListener('dblclick', () => {
+            if (timeOverride && !picking) openFocus([tile]);
         });
 
         gridContainer.appendChild(tileButton);
